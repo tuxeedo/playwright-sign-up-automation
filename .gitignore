@@ -1,0 +1,20 @@
+
+# Playwright
+node_modules/
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/
+/submission/
+
+# Generated recordings
+videos/
+recordings/
+*.webm
+*.mp4
+
+# Local environment files
+.env
+.env.*
+!.env.example
