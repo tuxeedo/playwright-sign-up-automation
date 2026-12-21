@@ -39,3 +39,5 @@ npx playwright install chromium
 
 ## 4. for running
 npm run test:headed 
+for report 
+ npx playwright show-report
