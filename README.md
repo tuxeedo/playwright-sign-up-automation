@@ -30,10 +30,12 @@ The automation is built using modern web testing standards. Below is the technic
 
 Open your terminal, navigate to the project root directory, and run the following commands to install dependencies and the required browser binaries:
 
-```bash
+'''bash
 # Install all Node.js dependencies
 npm install
 
 # Download the Chromium browser binary required by Playwright
 npx playwright install chromium
-put this and push in github  make it preety if you cn
+
+## 4. for running
+npm run test:headed 
