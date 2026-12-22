@@ -1,24 +1,14 @@
 {
-  "name": "final-automation",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "name": "signup-automation",
+  "private": true,
   "scripts": {
     "test": "playwright test",
-    "test:headed": "playwright test --headed",
-    "report": "playwright show-report",
-    "inspect": "tsx scripts/inspect-form.ts",
-    "report:pdf": "npx --yes md-to-pdf test_report.md"
+    "test:headed": "playwright test --headed"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
   "devDependencies": {
     "@faker-js/faker": "^10.6.0",
-    "@playwright/test": "^1.66.1",
-    "@types/node": "^26.6.12",
-    "tsx": "^4.23.16",
-    "typescript": "^7.1.2"
+    "@playwright/test": "1.63.0",
+    "@types/node": "^22.0.0",
+    "ffmpeg-static": "^5.2.0"
   }
 }

@@ -1,12 +1,10 @@
-﻿import { faker } from '@faker-js/faker';
+import { faker } from '@faker-js/faker';
 import { createInbox, Inbox } from './tempInbox';
 
 export interface TestData {
-  firstName: string; lastName: string; fullName: string; username: string;
-  email: string; password: string; npMobile: string;
-  company: string; website: string; address: string; city: string;
-  state: string; zip: string; country: string; dob: string;
-  inbox?: Inbox;
+  firstName: string; lastName: string; email: string; password: string;
+  npMobile: string; company: string; address: string;
+  inbox: Inbox;
 }
 
 export const PASSWORD = 'Partner@2026!';
@@ -14,33 +12,19 @@ export const PASSWORD = 'Partner@2026!';
 export async function generateTestData(): Promise<TestData> {
   const firstName = faker.person.firstName();
   const lastName = faker.person.lastName();
-  const username = `${firstName}.${lastName}${faker.number.int({ min: 100, max: 999 })}`.toLowerCase();
+  const username = `${firstName}.${lastName}${faker.number.int({ min: 1000, max: 99999 })}`;
 
-  let email = faker.internet.email({ firstName, lastName }).toLowerCase();
-  let inbox: Inbox | undefined;
-  
-  try {
-    inbox = await createInbox(username);
-    email = inbox.address;
-    console.log(`Disposable inbox: ${email}`);
-  } catch (e) {
-    console.warn(' Temp inbox unavailable:', (e as Error).message);
-  }
+  // Signup cannot finish without a real inbox, so fail here with the reason.
+  const inbox = await createInbox(username);
+  console.log(`Disposable inbox (${inbox.api}): ${inbox.address}`);
 
   return {
     firstName, lastName,
-    fullName: `${firstName} ${lastName}`,
-    username, email,
+    email: inbox.address,
     password: PASSWORD,
     npMobile: '98' + faker.string.numeric(8),
     company: faker.company.name(),
-    website: faker.internet.url(),
     address: faker.location.streetAddress(),
-    city: faker.location.city(),
-    state: faker.location.state(),
-    zip: faker.location.zipCode('#####'),
-    country: 'Nepal',
-    dob: '2005-06-15',
     inbox,
   };
 }

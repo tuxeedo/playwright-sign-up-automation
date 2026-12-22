@@ -1,21 +1,19 @@
-﻿import { defineConfig } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test';
+
+// Change the address here, or set the BASE_URL environment variable.
+const BASE_URL = process.env.BASE_URL || 'https://authorized-partner.vercel.app';
 
 export default defineConfig({
   testDir: './tests',
-  timeout: 240_000,
+  timeout: 300_000,
+  workers: 1,
   retries: 0,
-  reporter: [
-    ['list'],
-    ['html', { open: 'never' }],
-    ['json', { outputFile: 'submission/results.json' }],
-  ],
+  reporter: [['list'], ['html', { open: 'never' }], ['./reporter.ts']],
   use: {
-    baseURL: 'https://authorized-partner.vercel.app',
+    baseURL: BASE_URL,
+    screenshot: 'only-on-failure',
     video: 'on',
-    screenshot: 'on',
-    trace: 'on',
-    viewport: { width: 1280, height: 800 },
-    actionTimeout: 15_000,
+    trace: 'retain-on-failure',
   },
-  projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
 });

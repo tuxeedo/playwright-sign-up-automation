@@ -1,122 +1,109 @@
-﻿export interface Inbox { 
-  address: string; 
-  sid?: string;      // for guerrilla
-  token?: string;    // for mailtm
-  password?: string; // for mailtm
-  api: 'guerrilla' | 'mailtm'; 
+export interface Inbox {
+  address: string;
+  api: 'guerrilla' | 'mailtm';
+  sid?: string;    // guerrilla
+  token?: string;  // mail.tm
+  seen: Set<string>; // messages already used, so a resend returns the new code
 }
 
-async function json(res: Response) {
+const HEADERS = { Accept: 'application/json' };
+const GUERRILLA = 'https://api.guerrillamail.com/ajax.php';
+const MAILTM = 'https://api.mail.tm';
+
+async function json(url: string, init: RequestInit = {}) {
+  const res = await fetch(url, {
+    ...init,
+    headers: { ...HEADERS, ...(init.headers as Record<string, string>) },
+    signal: AbortSignal.timeout(15_000),
+  });
   const text = await res.text();
-  if (!res.ok) throw new Error(`${res.status}: ${text}`);
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error(`Invalid JSON: ${text.substring(0, 100)}`);
-  }
+  if (!res.ok) throw new Error(`${res.status}: ${text.slice(0, 200)}`);
+  return JSON.parse(text);
 }
 
-const HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-  'Accept': 'application/json'
-};
+/** Finds a 6-digit code, ignoring CSS colours and other markup. */
+export function extractOtp(raw: string): string | undefined {
+  const text = raw
+    .replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&#?\w+;/g, ' ')
+    .replace(/#[0-9a-f]{3,8}\b/gi, ' ');
+  const match =
+    text.match(/(?:code|otp)\D{0,80}?(?<!\d)(\d{6})(?!\d)/i) ??
+    text.match(/(?<!\d)(\d{6})(?!\d)/);
+  return match?.[1];
+}
 
-export async function createInbox(localPart?: string): Promise<Inbox> {
-  // 1. Try Guerrilla Mail (Instant, no account creation, no 401s)
-  try {
-    const res = await fetch('https://api.guerrillamail.com/ajax.php?f=get_email_address&ip=127.0.0.1&agent=Playwright', { headers: HEADERS });
-    const data = await json(res);
-    if (data.email_addr && data.sid_token) {
-      console.log(`📬 Guerrilla Mail inbox: ${data.email_addr}`);
-      return { address: data.email_addr, sid: data.sid_token, api: 'guerrilla' };
+async function createMailTm(localPart: string): Promise<Inbox> {
+  const domains = await json(`${MAILTM}/domains`);
+  const domain = (domains['hydra:member'] ?? domains)[0]?.domain;
+  if (!domain) throw new Error('No domains');
+
+  const address = `${localPart.toLowerCase().replace(/[^a-z0-9.]/g, '')}@${domain}`;
+  const body = JSON.stringify({ address, password: 'TempPass123!' });
+  const post = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body };
+  await json(`${MAILTM}/accounts`, post);
+  const { token } = await json(`${MAILTM}/token`, post);
+  return { address, api: 'mailtm', token, seen: new Set() };
+}
+
+async function createGuerrilla(): Promise<Inbox> {
+  const data = await json(`${GUERRILLA}?f=get_email_address`);
+  if (!data.email_addr || !data.sid_token) throw new Error('No address returned');
+  return { address: data.email_addr, api: 'guerrilla', sid: data.sid_token, seen: new Set() };
+}
+
+export async function createInbox(localPart = `test${Date.now()}`): Promise<Inbox> {
+  const errors: string[] = [];
+  for (const create of [() => createMailTm(localPart), createGuerrilla]) {
+    try {
+      return await create();
+    } catch (e) {
+      errors.push((e as Error).message);
     }
-  } catch (e) {
-    console.warn(`⚠️ Guerrilla Mail failed: ${(e as Error).message}`);
   }
+  throw new Error(`All inbox providers failed: ${errors.join(' | ')}`);
+}
 
-  // 2. Fallback to mail.tm (with retry logic)
-  try {
-    const domainsRes = await json(await fetch('https://api.mail.tm/domains', { headers: HEADERS }));
-    const domains = domainsRes['hydra:member'] ?? domainsRes;
-    if (!domains || domains.length === 0) throw new Error('No domains');
-    
-    const username = localPart || `test${Date.now()}`;
-    const address = `${username.replace(/[^a-z0-9.]/g, '')}@${domains[0].domain}`;
-    const password = 'TempPass123!';
-    
-    await json(await fetch('https://api.mail.tm/accounts', {
-      method: 'POST', headers: { ...HEADERS, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ address, password }),
-    }));
-    
-    let tokenRes;
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        tokenRes = await json(await fetch('https://api.mail.tm/token', {
-          method: 'POST', headers: { ...HEADERS, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ address, password }),
-        }));
-        break;
-      } catch (e) {
-        if (attempt === 3) throw e;
-        console.log(`⏳ mail.tm token attempt ${attempt} failed, waiting...`);
-        await new Promise(r => setTimeout(r, 2000));
-      }
+async function newMessages(inbox: Inbox): Promise<{ id: string; content: string }[]> {
+  const out: { id: string; content: string }[] = [];
+
+  if (inbox.api === 'mailtm') {
+    const init = { headers: { Authorization: `Bearer ${inbox.token}` } };
+    const list = await json(`${MAILTM}/messages`, init);
+    for (const m of list['hydra:member'] ?? list) {
+      if (inbox.seen.has(m.id)) continue;
+      const full = await json(`${MAILTM}/messages/${m.id}`, init);
+      const content = [full.subject, full.text, ...(full.html ?? [])].filter(Boolean).join('\n');
+      out.push({ id: m.id, content });
     }
-    
-    console.log(`📬 mail.tm inbox: ${address}`);
-    return { address, token: tokenRes.token, password, api: 'mailtm' };
-  } catch (e) {
-    console.warn(`⚠️ mail.tm failed: ${(e as Error).message}`);
+  } else {
+    const data = await json(`${GUERRILLA}?f=check_email&seq=0&sid_token=${inbox.sid}`);
+    for (const m of data.list ?? []) {
+      const id = String(m.mail_id);
+      // Skip Guerrilla's own welcome mail, which is in every new inbox.
+      if (inbox.seen.has(id) || /guerrillamail/i.test(m.mail_from)) continue;
+      const full = await json(`${GUERRILLA}?f=fetch_email&sid_token=${inbox.sid}&email_id=${id}`);
+      out.push({ id, content: `${full.mail_subject}\n${full.mail_body}` });
+    }
   }
-
-  throw new Error('All inbox providers failed');
+  return out;
 }
 
 export async function waitForOtp(inbox: Inbox, timeoutMs = 90_000): Promise<string> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (inbox.api === 'guerrilla') {
-      try {
-        const checkRes = await fetch(`https://api.guerrillamail.com/ajax.php?f=check_email&sid_token=${inbox.sid}&seq=0`, { headers: HEADERS });
-        const checkData = await json(checkRes);
-        const emails = checkData.list || [];
-        
-        for (const mail of emails) {
-          const fetchRes = await fetch(`https://api.guerrillamail.com/ajax.php?f=fetch_email&sid_token=${inbox.sid}&email_id=${mail.mail_id}`, { headers: HEADERS });
-          const mailData = await json(fetchRes);
-          const body: string = (mailData.mail_body || mailData.mail_excerpt || '').replace(/<[^>]+>/g, ' ');
-          
-          const match = body.match(/\b(\d{6})\b/) ?? body.match(/\b(\d{4,8})\b/);
-          if (match) {
-            console.log(`🔢 OTP received via Guerrilla: ${match[1]}`);
-            return match[1];
-          }
-        }
-      } catch (e) {
-        console.warn(`⚠️ Guerrilla poll error: ${(e as Error).message}`);
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      for (const { id, content } of await newMessages(inbox)) {
+        inbox.seen.add(id);
+        const code = extractOtp(content);
+        if (code) return code;
       }
-    } else if (inbox.api === 'mailtm') {
-      try {
-        const listRes = await json(await fetch(`https://api.mail.tm/messages`, {
-          headers: { ...HEADERS, Authorization: `Bearer ${inbox.token}` },
-        }));
-        for (const m of (listRes['hydra:member'] ?? listRes)) {
-          const full = await json(await fetch(`https://api.mail.tm/messages/${m.id}`, {
-            headers: { ...HEADERS, Authorization: `Bearer ${inbox.token}` },
-          }));
-          const body: string = (full.text ?? full.intro ?? (full.html ?? []).join(' ')).replace(/<[^>]+>/g, ' ');
-          const match = body.match(/\b(\d{6})\b/) ?? body.match(/\b(\d{4,8})\b/);
-          if (match) {
-            console.log(`🔢 OTP received via mail.tm: ${match[1]}`);
-            return match[1];
-          }
-        }
-      } catch (e) {
-        console.warn(`⚠️ mail.tm poll error: ${(e as Error).message}`);
-      }
+    } catch (e) {
+      console.warn(`Inbox poll error: ${(e as Error).message}`);
     }
-    await new Promise(r => setTimeout(r, 5000));
+    await new Promise(r => setTimeout(r, 3_000));
   }
-  throw new Error('OTP email did not arrive within timeout');
+  throw new Error(`No OTP email at ${inbox.address} within ${timeoutMs / 1000}s`);
 }
